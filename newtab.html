@@ -1,0 +1,1200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aura</title>
+<style>
+  /* ─── Reset & base ─── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    /* Time-of-day tokens — overwritten by JS on load and on each tick */
+    --bg:        hsl(220, 40%, 7%);
+    --text:      hsl(220, 10%, 70%);
+    --text-dim:  hsl(220, 10%, 45%);
+    --accent:    hsl(220, 20%, 40%);
+
+    /* Motion */
+    --ease:      cubic-bezier(0.25, 0.1, 0.25, 1);
+    --dur:       600ms;
+  }
+
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  }
+
+  /* ─── Animated gradient background ─── */
+  #bg-canvas {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ─── Particle canvas (Stillness) ─── */
+  #particle-canvas {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 2s var(--ease);
+  }
+  #particle-canvas.visible { opacity: 1; }
+
+  /* ─── Background image layer ─── */
+  #bg-image {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    z-index: 2;
+    opacity: 0;
+    transition: opacity 1s var(--ease);
+  }
+  #bg-image.visible { opacity: 1; }
+
+  /* ─── Main layout ─── */
+  #stage {
+    position: fixed; inset: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    transition: opacity var(--dur) var(--ease);
+  }
+
+  /* ─── Clock ─── */
+  #clock-wrap {
+    position: absolute;
+    top: 42%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    transition: opacity 2s var(--ease);
+  }
+
+  #clock {
+    font-size: clamp(72px, 12vw, 128px);
+    font-weight: 200;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    color: var(--text);
+    transition: color var(--dur) var(--ease), font-family var(--dur) var(--ease), font-weight var(--dur) var(--ease);
+    /* Font family is set inline by JS based on font choice */
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  #subline {
+    margin-top: 16px;
+    font-size: 14px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
+    transition: color var(--dur) var(--ease), opacity 2s var(--ease);
+    white-space: nowrap;
+  }
+
+  /* ─── Search bar ─── */
+  #search-wrap {
+    position: absolute;
+    top: calc(42% + clamp(72px, 12vw, 128px) * 0.7 + 80px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(480px, 80vw);
+    display: none;
+    align-items: center;
+    gap: 0;
+    opacity: 0;
+    transition: opacity var(--dur) var(--ease);
+  }
+  #search-wrap.on { display: flex; }
+  #search-wrap.on.faded-in { opacity: 1; }
+
+  #search-engine-btn {
+    background: transparent;
+    border: 1px solid var(--accent);
+    border-right: none;
+    color: var(--text-dim);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    padding: 10px 14px;
+    cursor: pointer;
+    border-radius: 8px 0 0 8px;
+    transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+    white-space: nowrap;
+    font-family: inherit;
+  }
+  #search-engine-btn:hover { color: var(--text); }
+
+  #search-input {
+    flex: 1;
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 300;
+    letter-spacing: 0.02em;
+    padding: 10px 16px;
+    outline: none;
+    border-radius: 0 8px 8px 0;
+    font-family: inherit;
+    transition: border-color var(--dur) var(--ease);
+  }
+  #search-input::placeholder { color: var(--text-dim); }
+  #search-input:focus { border-color: var(--text-dim); }
+
+  /* ─── Shortcut drawer ─── */
+  #shortcut-drawer {
+    position: fixed;
+    top: 0; left: 0; bottom: 0;
+    width: 220px;
+    z-index: 10;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-right: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+    padding: 40px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transform: translateX(-100%);
+    transition: transform 400ms var(--ease);
+  }
+  #shortcut-drawer.open { transform: translateX(0); }
+
+  .shortcut-label {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+
+  .shortcut-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 300;
+    letter-spacing: 0.02em;
+    padding: 8px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+    transition: color 200ms var(--ease);
+  }
+  .shortcut-item:hover { color: var(--text); opacity: 0.7; }
+
+  .shortcut-favicon {
+    width: 16px; height: 16px;
+    border-radius: 3px;
+    background: var(--accent);
+    flex-shrink: 0;
+    object-fit: contain;
+  }
+
+  #shortcut-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  #shortcut-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--accent);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 300;
+    letter-spacing: 0.02em;
+    padding: 6px 0;
+    outline: none;
+    font-family: inherit;
+  }
+  #shortcut-input::placeholder { color: var(--text-dim); }
+  #shortcut-submit {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 18px;
+    padding: 4px;
+    transition: color 200ms;
+  }
+  #shortcut-submit:hover { color: var(--text); }
+
+  /* ─── Toolbar ─── */
+  #toolbar {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 16px;
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+    border-radius: 100px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 400ms var(--ease);
+  }
+  #toolbar.visible {
+    opacity: 1;
+    pointer-events: all;
+    transition: opacity 200ms var(--ease);
+  }
+
+  .tb-btn {
+    position: relative;
+    width: 36px; height: 36px;
+    background: none;
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-dim);
+    transition: color 200ms var(--ease), background 200ms var(--ease);
+  }
+  .tb-btn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .tb-btn.active { color: var(--text); }
+
+  .tb-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Tooltip */
+  .tb-btn::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: color-mix(in srgb, var(--bg) 95%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    padding: 5px 10px;
+    border-radius: 6px;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms var(--ease);
+  }
+  .tb-btn:hover::after { opacity: 1; }
+
+  .tb-divider {
+    width: 1px; height: 20px;
+    background: color-mix(in srgb, var(--text) 15%, transparent);
+    margin: 0 4px;
+  }
+
+  /* ─── Image picker modal ─── */
+  #img-modal {
+    position: fixed; inset: 0;
+    z-index: 30;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    backdrop-filter: blur(32px);
+    -webkit-backdrop-filter: blur(32px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 32px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease);
+  }
+  #img-modal.open { opacity: 1; pointer-events: all; }
+
+  #img-modal h2 {
+    font-size: 14px;
+    font-weight: 300;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+
+  #drop-zone {
+    width: 280px; height: 80px;
+    border: 1px dashed color-mix(in srgb, var(--text) 30%, transparent);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: border-color 200ms, color 200ms;
+  }
+  #drop-zone:hover, #drop-zone.drag-over {
+    border-color: var(--text-dim);
+    color: var(--text);
+  }
+  #drop-file { display: none; }
+
+  #curated-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    width: min(560px, 90vw);
+  }
+
+  .curated-thumb {
+    aspect-ratio: 16/9;
+    border-radius: 8px;
+    cursor: pointer;
+    overflow: hidden;
+    border: 2px solid transparent;
+    transition: border-color 200ms, transform 200ms;
+    background-size: cover;
+    background-position: center;
+  }
+  .curated-thumb:hover { transform: scale(1.04); border-color: var(--text-dim); }
+  .curated-thumb.selected { border-color: var(--text); }
+
+  .modal-close {
+    position: absolute;
+    top: 24px; right: 24px;
+    background: none; border: none;
+    color: var(--text-dim);
+    font-size: 20px;
+    cursor: pointer;
+    transition: color 200ms;
+  }
+  .modal-close:hover { color: var(--text); }
+
+  /* ─── Preset bar (Profile) ─── */
+  #preset-bar {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 19;
+    display: flex;
+    gap: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease);
+    margin-bottom: 60px;
+  }
+  #preset-bar.visible { opacity: 1; pointer-events: all; }
+
+  .preset-btn {
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    padding: 8px 18px;
+    border-radius: 100px;
+    cursor: pointer;
+    transition: color 200ms, border-color 200ms, background 200ms;
+    font-family: inherit;
+  }
+  .preset-btn:hover, .preset-btn.active { color: var(--text); border-color: color-mix(in srgb, var(--text) 35%, transparent); }
+
+  /* ─── Dim overlay ─── */
+  #dim-overlay {
+    position: fixed; inset: 0;
+    z-index: 4;
+    background: color-mix(in srgb, var(--bg) 100%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease);
+  }
+  /* When dim is active, only #clock-wrap bleeds through — handled by z-index */
+  #dim-overlay.on { opacity: 0.8; }
+</style>
+</head>
+<body>
+
+<!-- Gradient background -->
+<canvas id="bg-canvas"></canvas>
+
+<!-- Stillness particles -->
+<canvas id="particle-canvas"></canvas>
+
+<!-- Optional full-bleed photo -->
+<div id="bg-image"></div>
+
+<!-- Dim overlay -->
+<div id="dim-overlay"></div>
+
+<!-- Clock & subline -->
+<div id="stage">
+  <div id="clock-wrap">
+    <div id="clock">00:00</div>
+    <div id="subline">—</div>
+  </div>
+
+  <!-- Search bar -->
+  <div id="search-wrap">
+    <button id="search-engine-btn" aria-label="Switch search engine">G</button>
+    <input id="search-input" type="text" placeholder="Search…" autocomplete="off" spellcheck="false">
+  </div>
+</div>
+
+<!-- Shortcut drawer -->
+<div id="shortcut-drawer" role="navigation" aria-label="Shortcuts">
+  <div class="shortcut-label">Shortcuts</div>
+  <div id="shortcut-list"></div>
+  <div id="shortcut-add">
+    <input id="shortcut-input" type="text" placeholder="paste a URL…" spellcheck="false">
+    <button id="shortcut-submit" aria-label="Add shortcut">+</button>
+  </div>
+</div>
+
+<!-- Toolbar -->
+<div id="toolbar" role="toolbar" aria-label="Aura controls">
+  <!-- 1. Mood -->
+  <button class="tb-btn" id="btn-mood" data-tip="Mood" aria-label="Cycle mood">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M2 12h2M20 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+  </button>
+  <!-- 2. Background -->
+  <button class="tb-btn" id="btn-bg" data-tip="Background" aria-label="Change background">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+  </button>
+  <!-- 3. Shortcuts -->
+  <button class="tb-btn" id="btn-shortcuts" data-tip="Shortcuts" aria-label="Toggle shortcuts">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+  </button>
+  <!-- 4. Search -->
+  <button class="tb-btn" id="btn-search" data-tip="Search" aria-label="Toggle search">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+  </button>
+  <div class="tb-divider"></div>
+  <!-- 5. Font -->
+  <button class="tb-btn" id="btn-font" data-tip="Font" aria-label="Cycle font">
+    <svg viewBox="0 0 24 24"><path d="M4 20L10 4l6 16M6.5 14h7"/></svg>
+  </button>
+  <!-- 6. Dim -->
+  <button class="tb-btn" id="btn-dim" data-tip="Dim" aria-label="Toggle dim">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.3"/></svg>
+  </button>
+  <!-- 7. Profile -->
+  <button class="tb-btn" id="btn-profile" data-tip="Presets" aria-label="Manage presets">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+  </button>
+</div>
+
+<!-- Preset bar -->
+<div id="preset-bar">
+  <button class="preset-btn" data-preset="0">Morning</button>
+  <button class="preset-btn" data-preset="1">Work</button>
+  <button class="preset-btn" data-preset="2">Night</button>
+</div>
+
+<!-- Background image modal -->
+<div id="img-modal" role="dialog" aria-label="Choose background" aria-modal="true">
+  <button class="modal-close" id="img-modal-close" aria-label="Close">✕</button>
+  <h2>Background</h2>
+  <div id="drop-zone">
+    Drop an image, or click to browse
+    <input type="file" id="drop-file" accept="image/*">
+  </div>
+  <div id="curated-grid"></div>
+</div>
+
+<script>
+(function() {
+'use strict';
+
+// ─── State ───────────────────────────────────────────────────────────────────
+
+const STORAGE_KEY = 'aura_v1';
+
+const defaults = {
+  mood: 0,          // 0-4: Focus/Flow/Rest/Energy/Night
+  font: 0,          // 0-3: System/Garamond/Mono/Helvetica
+  bgImage: null,    // data URL or curated index string "c:N"
+  searchOn: false,
+  searchEngine: 0,  // 0=Google 1=DDG 2=Perplexity
+  dim: false,
+  shortcuts: [],
+  presets: [
+    { name: 'Morning', mood: 2, font: 0, bgImage: null, searchOn: false, dim: false },
+    { name: 'Work',    mood: 0, font: 0, bgImage: null, searchOn: true,  dim: false },
+    { name: 'Night',   mood: 4, font: 3, bgImage: null, searchOn: false, dim: true  },
+  ],
+  greetings: []
+};
+
+let state = Object.assign({}, defaults);
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      state = Object.assign({}, defaults, saved);
+      // ensure presets array always has exactly 3
+      if (!Array.isArray(state.presets) || state.presets.length !== 3) state.presets = defaults.presets;
+    }
+  } catch(e) {}
+}
+
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) {}
+}
+
+// ─── Time-of-day theming ─────────────────────────────────────────────────────
+
+// Returns a 0-1 blend factor between two times, with 1-hour crossfade
+function timeFraction(h, m) {
+  return h + m / 60;
+}
+
+// Segments: 0=night(0-5), 1=sunrise(5-7), 2=morning(7-11), 3=noon(11-14), 4=afternoon(14-17), 5=evening(17-20), 6=dusk(20-22), 7=night(22-24)
+const TOD_STOPS = [
+  { at: 0,  bg: [220,40,7],   text: [220,10,70],  dim: [220,10,45] },
+  { at: 5,  bg: [25,50,12],   text: [30,30,75],   dim: [30,15,50]  },
+  { at: 7,  bg: [35,60,96],   text: [35,20,30],   dim: [35,10,55]  },
+  { at: 11, bg: [0,0,98],     text: [0,0,10],     dim: [0,0,50]    },
+  { at: 14, bg: [200,20,95],  text: [200,15,20],  dim: [200,10,50] },
+  { at: 17, bg: [240,30,15],  text: [240,10,85],  dim: [240,8,55]  },
+  { at: 20, bg: [230,35,10],  text: [230,10,75],  dim: [230,8,50]  },
+  { at: 22, bg: [220,40,7],   text: [220,10,70],  dim: [220,10,45] },
+  { at: 24, bg: [220,40,7],   text: [220,10,70],  dim: [220,10,45] },
+];
+
+function lerpColor(a, b, t) {
+  return a.map((v,i) => v + (b[i]-v)*t);
+}
+
+function getTimeColors(hr, min) {
+  const t = timeFraction(hr, min);
+  let lo = TOD_STOPS[0], hi = TOD_STOPS[1];
+  for (let i = 0; i < TOD_STOPS.length - 1; i++) {
+    if (t >= TOD_STOPS[i].at && t < TOD_STOPS[i+1].at) {
+      lo = TOD_STOPS[i]; hi = TOD_STOPS[i+1]; break;
+    }
+  }
+  const span = hi.at - lo.at;
+  const f = span === 0 ? 0 : (t - lo.at) / span;
+  return {
+    bg:   lerpColor(lo.bg,   hi.bg,   f),
+    text: lerpColor(lo.text, hi.text, f),
+    dim:  lerpColor(lo.dim,  hi.dim,  f),
+  };
+}
+
+function applyTimeColors() {
+  const now = new Date();
+  const c = getTimeColors(now.getHours(), now.getMinutes());
+  const r = document.documentElement.style;
+  r.setProperty('--bg',       `hsl(${c.bg[0]},${c.bg[1]}%,${c.bg[2]}%)`);
+  r.setProperty('--text',     `hsl(${c.text[0]},${c.text[1]}%,${c.text[2]}%)`);
+  r.setProperty('--text-dim', `hsl(${c.dim[0]},${c.dim[1]}%,${c.dim[2]}%)`);
+  r.setProperty('--accent',   `hsl(${c.bg[0]},${c.bg[1]*0.6}%,${Math.min(c.bg[2]+30,70)}%)`);
+}
+
+// ─── Clock ───────────────────────────────────────────────────────────────────
+
+const clockEl  = document.getElementById('clock');
+const sublineEl = document.getElementById('subline');
+
+const GREETING_TIMES = [
+  { from: 5,  to: 12, base: 'Good morning' },
+  { from: 12, to: 17, base: 'Good afternoon' },
+  { from: 17, to: 21, base: 'Good evening' },
+  { from: 21, to: 24, base: 'Good night' },
+  { from: 0,  to: 5,  base: 'Still awake' },
+];
+
+function getGreeting(h) {
+  const base = GREETING_TIMES.find(g => h >= g.from && h < g.to)?.base || 'Hello';
+  if (state.greetings && state.greetings.length) {
+    // Rotate custom greetings through the day (every 10 minutes)
+    const slot = Math.floor(Date.now() / (10 * 60 * 1000)) % (state.greetings.length + 1);
+    if (slot < state.greetings.length) return state.greetings[slot];
+  }
+  return base;
+}
+
+function updateClock() {
+  const now = new Date();
+  const h = now.getHours(), m = now.getMinutes();
+  const hDisp = h % 12 || 12;
+  const mDisp = String(m).padStart(2,'0');
+  clockEl.textContent = `${hDisp}:${mDisp}`;
+
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const days   = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  sublineEl.textContent = `${days[now.getDay()]}, ${months[now.getMonth()]} ${now.getDate()}  ·  ${getGreeting(h)}`;
+}
+
+// ─── Gradient background canvas ──────────────────────────────────────────────
+
+const bgCanvas = document.getElementById('bg-canvas');
+const bgCtx    = bgCanvas.getContext('2d');
+let bgPhase    = 0;
+let bgSpeed    = 1; // multiplier, reduced in Stillness
+
+function resizeBg() {
+  bgCanvas.width  = window.innerWidth;
+  bgCanvas.height = window.innerHeight;
+}
+
+// Mood color temperature offsets [hue-shift, sat-scale, light-offset]
+const MOOD_TWEAKS = [
+  [  0, 1.0,  0 ],  // Focus   — neutral
+  [ 15, 1.1,  3 ],  // Flow    — warmer, richer
+  [ -5, 0.7,  5 ],  // Rest    — cooler, lighter
+  [ 20, 1.3, -3 ],  // Energy  — warm, saturated
+  [-10, 0.6, -5 ],  // Night   — cold, dark
+];
+
+function drawBg(ts) {
+  bgPhase += 0.0005 * bgSpeed;
+  const w = bgCanvas.width, h = bgCanvas.height;
+
+  const now = new Date();
+  const c = getTimeColors(now.getHours(), now.getMinutes());
+  const [mH, mS, mL] = MOOD_TWEAKS[state.mood];
+
+  const hue = c.bg[0] + mH;
+  const sat = Math.max(0, c.bg[1] * mS);
+  const lit = c.bg[2] + mL;
+
+  // Two offset radial gradients that breathe slowly
+  const cx1 = w * (0.3 + 0.15 * Math.sin(bgPhase));
+  const cy1 = h * (0.3 + 0.12 * Math.cos(bgPhase * 0.7));
+  const cx2 = w * (0.7 + 0.12 * Math.cos(bgPhase * 1.1));
+  const cy2 = h * (0.7 + 0.1  * Math.sin(bgPhase * 0.9));
+
+  const g1 = bgCtx.createRadialGradient(cx1, cy1, 0, cx1, cy1, w * 0.7);
+  g1.addColorStop(0, `hsl(${hue+8},${sat*1.2}%,${lit+4}%)`);
+  g1.addColorStop(1, `hsl(${hue},${sat}%,${lit}%)`);
+
+  const g2 = bgCtx.createRadialGradient(cx2, cy2, 0, cx2, cy2, w * 0.6);
+  g2.addColorStop(0, `hsl(${hue-12},${sat*0.85}%,${lit-3}%)`);
+  g2.addColorStop(1, 'transparent');
+
+  bgCtx.clearRect(0, 0, w, h);
+  bgCtx.fillStyle = `hsl(${hue},${sat}%,${lit}%)`;
+  bgCtx.fillRect(0, 0, w, h);
+  bgCtx.fillStyle = g1;
+  bgCtx.fillRect(0, 0, w, h);
+  bgCtx.fillStyle = g2;
+  bgCtx.fillRect(0, 0, w, h);
+}
+
+// ─── Particle system (Stillness) ─────────────────────────────────────────────
+
+const pCanvas = document.getElementById('particle-canvas');
+const pCtx    = pCanvas.getContext('2d');
+
+function resizeP() { pCanvas.width = window.innerWidth; pCanvas.height = window.innerHeight; }
+
+const ORBS = 12;
+const orbs = Array.from({length: ORBS}, (_, i) => ({
+  x: Math.random(),
+  y: 0.6 + Math.random() * 0.4,
+  r: 6 + Math.random() * 10,
+  speed: 0.00015 + Math.random() * 0.0001,
+  drift: (Math.random() - 0.5) * 0.0003,
+  phase: Math.random() * Math.PI * 2,
+}));
+
+function drawParticles() {
+  const w = pCanvas.width, h = pCanvas.height;
+  pCtx.clearRect(0, 0, w, h);
+  const now = Date.now() / 1000;
+
+  const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
+
+  orbs.forEach(o => {
+    o.y -= o.speed * bgSpeed;
+    o.x += o.drift;
+    if (o.y < -0.05) { o.y = 1.05; o.x = Math.random(); }
+    if (o.x < 0 || o.x > 1) o.drift *= -1;
+
+    const cx = o.x * w;
+    const cy = o.y * h;
+    const pulse = 0.85 + 0.15 * Math.sin(now * 0.4 + o.phase);
+    const alpha = 0.05 * pulse;
+
+    const grad = pCtx.createRadialGradient(cx, cy, 0, cx, cy, o.r * 2.5);
+    grad.addColorStop(0, `hsla(220,20%,80%,${alpha})`);
+    grad.addColorStop(1, 'hsla(220,20%,80%,0)');
+    pCtx.beginPath();
+    pCtx.arc(cx, cy, o.r * 2.5, 0, Math.PI * 2);
+    pCtx.fillStyle = grad;
+    pCtx.fill();
+  });
+}
+
+// ─── Stillness ───────────────────────────────────────────────────────────────
+
+let stillTimer = null;
+let isStill    = false;
+const STILL_DELAY = 90000;
+
+function enterStillness() {
+  if (isStill) return;
+  isStill = true;
+  bgSpeed = 0.5;
+  clockEl.parentElement.style.opacity = '0.6';
+  sublineEl.style.opacity = '0.6';
+  pCanvas.classList.add('visible');
+  document.title = '—';
+}
+
+function exitStillness() {
+  if (!isStill) return;
+  isStill = false;
+  bgSpeed = 1;
+  // Deliberate snap — no transition
+  clockEl.parentElement.style.transition = 'none';
+  sublineEl.style.transition = 'none';
+  clockEl.parentElement.style.opacity = '1';
+  sublineEl.style.opacity = '1';
+  pCanvas.classList.remove('visible');
+  document.title = 'New Tab';
+  // Restore transitions after snap
+  requestAnimationFrame(() => {
+    clockEl.parentElement.style.transition = '';
+    sublineEl.style.transition = '';
+  });
+}
+
+function resetStillTimer() {
+  clearTimeout(stillTimer);
+  if (isStill) exitStillness();
+  stillTimer = setTimeout(enterStillness, STILL_DELAY);
+}
+
+document.addEventListener('mousemove', resetStillTimer, { passive: true });
+document.addEventListener('keydown', resetStillTimer, { passive: true });
+
+// ─── Font cycling ─────────────────────────────────────────────────────────────
+
+const FONTS = [
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
+  '"SF Mono", "Fira Mono", "Consolas", "Courier New", monospace',
+  '"Helvetica Neue", Helvetica, Arial, sans-serif',
+];
+const FONT_WEIGHTS = [200, 300, 200, 200];
+
+function applyFont() {
+  clockEl.style.fontFamily = FONTS[state.font];
+  clockEl.style.fontWeight = FONT_WEIGHTS[state.font];
+}
+
+// ─── Mood ─────────────────────────────────────────────────────────────────────
+
+const MOOD_NAMES = ['Focus','Flow','Rest','Energy','Night'];
+
+function applyMood() {
+  document.getElementById('btn-mood').setAttribute('data-tip', MOOD_NAMES[state.mood]);
+}
+
+// ─── Background image ─────────────────────────────────────────────────────────
+
+// 12 curated gradient thumbnails (no external images needed; each is a CSS gradient descriptor)
+const CURATED = [
+  'linear-gradient(135deg,#1a1a2e,#16213e,#0f3460)',
+  'linear-gradient(160deg,#0f0c29,#302b63,#24243e)',
+  'linear-gradient(135deg,#667eea,#764ba2)',
+  'linear-gradient(135deg,#f093fb,#f5576c)',
+  'linear-gradient(160deg,#43e97b,#38f9d7)',
+  'linear-gradient(135deg,#fa709a,#fee140)',
+  'linear-gradient(135deg,#a18cd1,#fbc2eb)',
+  'linear-gradient(160deg,#ffecd2,#fcb69f)',
+  'linear-gradient(135deg,#2d3561,#c05c7e)',
+  'linear-gradient(160deg,#0093e9,#80d0c7)',
+  'linear-gradient(135deg,#e0c3fc,#8ec5fc)',
+  'linear-gradient(160deg,#f8f9fa,#e9ecef)',
+];
+
+function buildCuratedGrid() {
+  const grid = document.getElementById('curated-grid');
+  grid.innerHTML = '';
+  CURATED.forEach((grad, i) => {
+    const el = document.createElement('div');
+    el.className = 'curated-thumb';
+    el.style.background = grad;
+    if (state.bgImage === `c:${i}`) el.classList.add('selected');
+    el.addEventListener('click', () => {
+      state.bgImage = `c:${i}`;
+      applyBgImage();
+      saveState();
+      closeImgModal();
+    });
+    grid.appendChild(el);
+  });
+}
+
+function applyBgImage() {
+  const el = document.getElementById('bg-image');
+  if (!state.bgImage) {
+    el.classList.remove('visible');
+    el.style.backgroundImage = '';
+    return;
+  }
+  if (state.bgImage.startsWith('c:')) {
+    const idx = parseInt(state.bgImage.slice(2));
+    el.style.backgroundImage = CURATED[idx];
+  } else {
+    el.style.backgroundImage = `url(${state.bgImage})`;
+  }
+  el.classList.add('visible');
+}
+
+// ─── Search ───────────────────────────────────────────────────────────────────
+
+const ENGINES = [
+  { label: 'G', url: 'https://www.google.com/search?q=' },
+  { label: 'D', url: 'https://duckduckgo.com/?q=' },
+  { label: 'P', url: 'https://www.perplexity.ai/search?q=' },
+];
+
+function applySearch() {
+  const wrap = document.getElementById('search-wrap');
+  const btn  = document.getElementById('search-engine-btn');
+  btn.textContent = ENGINES[state.searchEngine].label;
+  if (state.searchOn) {
+    wrap.classList.add('on');
+    requestAnimationFrame(() => wrap.classList.add('faded-in'));
+    document.getElementById('btn-search').classList.add('active');
+  } else {
+    wrap.classList.remove('on','faded-in');
+    document.getElementById('btn-search').classList.remove('active');
+  }
+}
+
+document.getElementById('search-engine-btn').addEventListener('click', () => {
+  state.searchEngine = (state.searchEngine + 1) % ENGINES.length;
+  applySearch();
+  saveState();
+});
+
+document.getElementById('search-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const q = e.target.value.trim();
+    if (q) window.location.href = ENGINES[state.searchEngine].url + encodeURIComponent(q);
+  }
+});
+
+// ─── Shortcuts ────────────────────────────────────────────────────────────────
+
+function renderShortcuts() {
+  const list = document.getElementById('shortcut-list');
+  list.innerHTML = '';
+  (state.shortcuts || []).slice(0, 8).forEach((url, i) => {
+    let domain;
+    try { domain = new URL(url).hostname.replace(/^www\./, ''); } catch(e) { domain = url; }
+    const a = document.createElement('a');
+    a.className = 'shortcut-item';
+    a.href = url;
+
+    const img = document.createElement('img');
+    img.className = 'shortcut-favicon';
+    img.src = `https://www.google.com/s2/favicons?domain=${domain}&sz=32`;
+    img.onerror = () => { img.style.display = 'none'; };
+
+    const txt = document.createElement('span');
+    txt.textContent = domain;
+
+    a.appendChild(img);
+    a.appendChild(txt);
+    list.appendChild(a);
+  });
+}
+
+function addShortcut(url) {
+  let clean = url.trim();
+  if (!clean) return;
+  if (!/^https?:\/\//i.test(clean)) clean = 'https://' + clean;
+  if (state.shortcuts.length >= 8) return;
+  state.shortcuts.push(clean);
+  renderShortcuts();
+  saveState();
+}
+
+document.getElementById('shortcut-submit').addEventListener('click', () => {
+  const inp = document.getElementById('shortcut-input');
+  addShortcut(inp.value);
+  inp.value = '';
+});
+
+document.getElementById('shortcut-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    addShortcut(e.target.value);
+    e.target.value = '';
+  }
+});
+
+// ─── Dim ──────────────────────────────────────────────────────────────────────
+
+function applyDim() {
+  const overlay = document.getElementById('dim-overlay');
+  const btn = document.getElementById('btn-dim');
+  if (state.dim) {
+    overlay.classList.add('on');
+    btn.classList.add('active');
+  } else {
+    overlay.classList.remove('on');
+    btn.classList.remove('active');
+  }
+}
+
+// ─── Presets ──────────────────────────────────────────────────────────────────
+
+function applyPreset(idx) {
+  const p = state.presets[idx];
+  if (!p) return;
+  state.mood = p.mood ?? 0;
+  state.font = p.font ?? 0;
+  state.bgImage = p.bgImage ?? null;
+  state.searchOn = p.searchOn ?? false;
+  state.dim = p.dim ?? false;
+  applyAll();
+  saveState();
+  document.querySelectorAll('.preset-btn').forEach((b,i) => b.classList.toggle('active', i===idx));
+}
+
+function saveCurrentToPreset(idx) {
+  state.presets[idx] = {
+    name:     state.presets[idx].name,
+    mood:     state.mood,
+    font:     state.font,
+    bgImage:  state.bgImage,
+    searchOn: state.searchOn,
+    dim:      state.dim,
+  };
+  saveState();
+}
+
+// ─── Toolbar interactions ─────────────────────────────────────────────────────
+
+const toolbar = document.getElementById('toolbar');
+let toolbarVisible = false;
+let toolbarLeaveTimer = null;
+
+document.body.addEventListener('mouseenter', showToolbar, { passive: true });
+document.body.addEventListener('mousemove', showToolbar, { passive: true });
+document.body.addEventListener('mouseleave', hideToolbarDelayed, { passive: true });
+
+toolbar.addEventListener('mouseenter', () => {
+  clearTimeout(toolbarLeaveTimer);
+  showToolbar();
+});
+toolbar.addEventListener('mouseleave', hideToolbarDelayed);
+
+function showToolbar() {
+  toolbar.classList.add('visible');
+}
+function hideToolbarDelayed() {
+  clearTimeout(toolbarLeaveTimer);
+  toolbarLeaveTimer = setTimeout(() => toolbar.classList.remove('visible'), 400);
+}
+
+// Mood
+document.getElementById('btn-mood').addEventListener('click', () => {
+  state.mood = (state.mood + 1) % 5;
+  applyMood();
+  saveState();
+});
+
+// Background
+document.getElementById('btn-bg').addEventListener('click', openImgModal);
+
+// Shortcuts
+let shortcutsOpen = false;
+document.getElementById('btn-shortcuts').addEventListener('click', () => {
+  shortcutsOpen = !shortcutsOpen;
+  document.getElementById('shortcut-drawer').classList.toggle('open', shortcutsOpen);
+  document.getElementById('btn-shortcuts').classList.toggle('active', shortcutsOpen);
+});
+
+// Search
+document.getElementById('btn-search').addEventListener('click', () => {
+  state.searchOn = !state.searchOn;
+  applySearch();
+  saveState();
+});
+
+// Font
+document.getElementById('btn-font').addEventListener('click', () => {
+  state.font = (state.font + 1) % 4;
+  applyFont();
+  saveState();
+});
+
+// Dim
+document.getElementById('btn-dim').addEventListener('click', () => {
+  state.dim = !state.dim;
+  applyDim();
+  saveState();
+});
+
+// Profile
+let presetBarVisible = false;
+document.getElementById('btn-profile').addEventListener('click', () => {
+  presetBarVisible = !presetBarVisible;
+  document.getElementById('preset-bar').classList.toggle('visible', presetBarVisible);
+  document.getElementById('btn-profile').classList.toggle('active', presetBarVisible);
+});
+
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  let holdTimer = null;
+  const idx = parseInt(btn.dataset.preset);
+
+  btn.addEventListener('mousedown', () => {
+    holdTimer = setTimeout(() => {
+      const newName = prompt('Rename preset:', state.presets[idx].name);
+      if (newName && newName.trim()) {
+        state.presets[idx].name = newName.trim();
+        btn.textContent = state.presets[idx].name;
+        saveState();
+      }
+    }, 600);
+  });
+  btn.addEventListener('mouseup',   () => clearTimeout(holdTimer));
+  btn.addEventListener('mouseleave',() => clearTimeout(holdTimer));
+
+  btn.addEventListener('click', () => applyPreset(idx));
+});
+
+// ─── Image modal ──────────────────────────────────────────────────────────────
+
+const imgModal = document.getElementById('img-modal');
+
+function openImgModal() {
+  buildCuratedGrid();
+  imgModal.classList.add('open');
+}
+function closeImgModal() {
+  imgModal.classList.remove('open');
+}
+
+document.getElementById('img-modal-close').addEventListener('click', closeImgModal);
+imgModal.addEventListener('click', e => { if (e.target === imgModal) closeImgModal(); });
+
+// Drag & drop
+const dropZone = document.getElementById('drop-zone');
+const dropFile = document.getElementById('drop-file');
+
+dropZone.addEventListener('click', () => dropFile.click());
+
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file && file.type.startsWith('image/')) readImageFile(file);
+});
+
+dropFile.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (file) readImageFile(file);
+});
+
+function readImageFile(file) {
+  const reader = new FileReader();
+  reader.onload = ev => {
+    state.bgImage = ev.target.result;
+    applyBgImage();
+    saveState();
+    closeImgModal();
+  };
+  reader.readAsDataURL(file);
+}
+
+// ─── Keyboard: Escape closes things ──────────────────────────────────────────
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    closeImgModal();
+    if (shortcutsOpen) {
+      shortcutsOpen = false;
+      document.getElementById('shortcut-drawer').classList.remove('open');
+      document.getElementById('btn-shortcuts').classList.remove('active');
+    }
+  }
+});
+
+// ─── Apply all state ──────────────────────────────────────────────────────────
+
+function applyAll() {
+  applyFont();
+  applyMood();
+  applyBgImage();
+  applySearch();
+  applyDim();
+  renderShortcuts();
+}
+
+// ─── Main render loop ─────────────────────────────────────────────────────────
+
+let lastClockMin = -1;
+let lastColorMin = -1;
+
+function loop(ts) {
+  const now = new Date();
+  const min = now.getMinutes();
+
+  // Update clock every minute
+  if (min !== lastClockMin) {
+    updateClock();
+    lastClockMin = min;
+  }
+
+  // Update time-of-day colors every minute
+  if (min !== lastColorMin) {
+    applyTimeColors();
+    lastColorMin = min;
+  }
+
+  drawBg(ts);
+  if (isStill) drawParticles();
+
+  requestAnimationFrame(loop);
+}
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+
+function init() {
+  loadState();
+  resizeBg();
+  resizeP();
+  applyTimeColors();
+  updateClock();
+  applyAll();
+  resetStillTimer();
+  requestAnimationFrame(loop);
+}
+
+window.addEventListener('resize', () => { resizeBg(); resizeP(); });
+
+init();
+
+})();
+</script>
+</body>
+</html>
